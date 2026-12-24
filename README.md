@@ -5,9 +5,9 @@
 A `no_std` Rust port of the Quilt engine, designed to live on a $3 chip with 4MB flash and 320KB RAM.
 
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/rust-1.75%2B-orange)]()
+[![Rust](https://img.shields.io/badge/rust-1.79%2B-orange)]()
 [![no_std](https://img.shields.io/badge/no__std-compatible-brightgreen)]()
-[![Tests](https://img.shields.io/badge/tests-2%2F2-brightgreen)]()
+[![Tests](https://img.shields.io/badge/tests-3%2F3-brightgreen)]()
 [![Try it](https://img.shields.io/badge/try-live-7ec699)](https://superinstance.github.io/quilt/landing/quilt-esp32.html)
 
 **[→ Try the simulated board in your browser](https://superinstance.github.io/quilt/landing/quilt-esp32.html)** — DHT22 sensor + 3 LEDs, no hardware needed.
@@ -33,6 +33,8 @@ gate on 500 real critique vectors — 100.0000% agreement, zero divergences.
 Radio dark, mint-receipt sha256 at boot. [The full account →](docs/REFLEX-ARC-2026-08-26.md)
 
 ## ⚡ See it in 30 seconds
+
+> The API we are aiming for, not code that compiles today. What exists is listed under [API reference](#-api-reference).
 
 ```rust
 use quilt_esp32::{QuiltEngine, CellKind, CellValue};
@@ -86,6 +88,8 @@ That's an entire reactive controller compiled to a $3 chip. No cloud, no interne
 
 ## 🎁 What's in the box
 
+> Design goals. `src/lib.rs` is a sketch: it stores values and clears dependents on `set`; it does not evaluate formulas or drive hardware. The flash and RAM figures in the diagram above are targets, not measurements.
+
 - **`no_std` Rust** — works on bare-metal targets without an OS
 - **Zero heap allocation** — all storage is `static` arrays
 - **8 cell kinds** — value, formula, program, sensor, api, listener, router, io
@@ -93,7 +97,7 @@ That's an entire reactive controller compiled to a $3 chip. No cloud, no interne
 - **64 cells max** — enough for any realistic home automation
 - **8 deps per cell** — fits most reactive graphs
 - **32-char cell ids** — `kitchen.temp`, `living_room.lamp`, etc.
-- **2 unit tests** pass — compiles and runs on the host
+- **3 unit tests** pass — compiles and runs on the host
 
 ---
 
@@ -155,44 +159,38 @@ cd quilt-esp32
 
 # Run unit tests (host)
 cargo test
-
-# Build for ESP32 (requires espup + esp-idf)
-espup install
-cargo build --target xtensa-esp32-espidf --release
-
-# Flash
-espflash flash target/xtensa-esp32-espidf/release/quilt-esp32 --port /dev/ttyUSB0
 ```
+
+The Rust crate is a library sketch with no binary, so there is nothing to flash from it. For firmware that does run on a board, see [`firmware/README-SPIKE.md`](firmware/README-SPIKE.md).
 
 ---
 
 ## 📚 API reference
 
 ```rust
-pub struct QuiltEngine {
-    // 64 cells, each with up to 8 dependencies, ids up to 32 chars.
-    cells: [Cell; 64],
-    count: usize,
+// src/lib.rs, signatures only
+pub enum CellKind { Value, Formula, Program, Sensor, Api, Listener, Router, Io }
+pub enum CellValue { None, Bool(bool), Int(i64), Float(f32) }
+
+pub struct QuiltEngine { pub cells: [Option<Cell>; 64], pub count: u8 }
+
+impl QuiltEngine {
+    pub const fn new() -> Self;
+    pub fn define(&mut self, id: &'static str, kind: CellKind, value: CellValue) -> Option<u8>;
+    pub fn add_dep(&mut self, from: u8, to: u8); // `from` depends on `to`
+    pub fn set(&mut self, id: &str, value: CellValue); // clears dependents to None
+    pub fn get(&self, id: &str) -> Option<CellValue>;
 }
 
-pub enum CellKind { Value, Formula, Program, Sensor, Api, Listener, Router, Io }
-pub enum CellValue { None, Bool(bool), U8(u8), I32(i32), F32(f32), Str(heapless::String<32>) }
-
 pub trait Sensor {
+    fn id(&self) -> &'static str;
     fn read(&mut self) -> CellValue;
+    fn poll_interval_ms(&self) -> u64;
 }
 
 pub trait Actuator {
-    fn write(&mut self, value: CellValue);
-}
-
-impl QuiltEngine {
-    pub fn new() -> Self;
-    pub fn define(&mut self, id: &str, kind: CellKind, value: CellValue) -> Result<(), Error>;
-    pub fn add_dep(&mut self, from: &str, to: &str) -> Result<(), Error>;
-    pub fn set(&mut self, id: &str, value: CellValue) -> Result<(), Error>;
-    pub fn get(&self, id: &str) -> Option<&Cell>;
-    pub fn evaluate(&mut self) -> Result<(), Error>;
+    fn id(&self) -> &'static str;
+    fn apply(&mut self, value: CellValue);
 }
 ```
 

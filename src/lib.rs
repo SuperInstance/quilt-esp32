@@ -89,23 +89,23 @@ impl QuiltEngine {
     pub fn set(&mut self, id: &str, value: CellValue) {
         if let Some(idx) = self.find(id) {
             self.cells[idx as usize].as_mut().unwrap().value = value;
-            // Invalidate transitive dependents.
+            // Invalidate transitive dependents: every cell that lists a
+            // changed cell in its `deps`. Each cell is visited once, so a
+            // dependency cycle terminates.
+            let mut seen = [false; 64];
+            seen[idx as usize] = true;
             let mut stack: [u8; 64] = [0; 64];
-            let mut top = 0;
-            for i in 0..self.dep_count_of(idx) {
-                if top < 64 {
-                    stack[top] = self.cells[idx as usize].as_ref().unwrap().deps[i];
-                    top += 1;
-                }
-            }
+            stack[0] = idx;
+            let mut top = 1;
             while top > 0 {
                 top -= 1;
-                let d = stack[top];
-                if let Some(c) = self.cells[d as usize].as_mut() {
-                    c.value = CellValue::None;
-                    for i in 0..c.dep_count {
-                        if top < 64 {
-                            stack[top] = c.deps[i as usize];
+                let changed = stack[top];
+                for i in 0..self.count as usize {
+                    if let Some(c) = self.cells[i].as_mut() {
+                        if !seen[i] && c.deps[..c.dep_count as usize].contains(&changed) {
+                            seen[i] = true;
+                            c.value = CellValue::None;
+                            stack[top] = i as u8;
                             top += 1;
                         }
                     }
@@ -129,10 +129,6 @@ impl QuiltEngine {
             }
         }
         None
-    }
-
-    fn dep_count_of(&self, idx: u8) -> usize {
-        self.cells[idx as usize].as_ref().unwrap().dep_count as usize
     }
 
     /// Mark a cell as depending on another.
@@ -220,5 +216,19 @@ mod tests {
         e.define("a", CellKind::Value, CellValue::Int(1));
         e.set("a", CellValue::Int(99));
         assert_eq!(e.get("a"), Some(CellValue::Int(99)));
+    }
+
+    #[test]
+    fn set_clears_dependents_not_inputs() {
+        let mut e = QuiltEngine::new();
+        let a = e.define("a", CellKind::Sensor, CellValue::Int(1)).unwrap();
+        let b = e.define("b", CellKind::Formula, CellValue::Int(2)).unwrap();
+        let c = e.define("c", CellKind::Formula, CellValue::Int(3)).unwrap();
+        e.add_dep(b, a);
+        e.add_dep(c, b);
+        e.set("a", CellValue::Int(10));
+        assert_eq!(e.get("a"), Some(CellValue::Int(10)));
+        assert_eq!(e.get("b"), Some(CellValue::None));
+        assert_eq!(e.get("c"), Some(CellValue::None));
     }
 }
